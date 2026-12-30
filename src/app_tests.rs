@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::export_tests::Dir;
 use crate::media::probe;
 use crate::plan::Mode;
+use crate::widgets::TIMELINE_INSET;
 use eframe::egui::{vec2, Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
@@ -15,8 +16,8 @@ const CLIP: &str = "-f lavfi -i testsrc2=s=1280x720:r=30:d=10 -f lavfi -i sine=d
 
 fn open(file: Option<PathBuf>) -> Harness<'static, App> {
     let mut h = Harness::builder()
-        .with_size(vec2(1100.0, 740.0))
-        .build_eframe(move |cc| App::new(&cc.egui_ctx, file));
+        .with_size(vec2(1240.0, 760.0))
+        .build_eframe(move |cc| App::new(&cc.egui_ctx, file, false));
     until(&mut h, "ready", |a| a.is_ready());
     h.run_steps(3);
     h
@@ -120,7 +121,7 @@ fn dragging_on_the_timeline() {
     let dir = Dir::new("ui-drag");
     let m = dir.clip("in.mp4", CLIP);
     let mut h = open(Some(m.path));
-    let bar = h.get_by_label("Timeline").rect().shrink2(vec2(4.0, 0.0));
+    let bar = h.get_by_label("Timeline").rect().shrink2(vec2(TIMELINE_INSET, 0.0));
     let at = |seconds: f32| Pos2::new(bar.left() + bar.width() * seconds / 10.0, bar.center().y);
     let drag = |h: &mut Harness<'static, App>, from: Pos2, to: Pos2| {
         h.event(Event::PointerMoved(from));

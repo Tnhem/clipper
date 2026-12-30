@@ -1,7 +1,8 @@
 # Clipper
 
 A small Windows app for cutting and compressing video clips on an NVIDIA graphics card.
-Written entirely in Rust, with ffmpeg doing the decoding and encoding.
+Written entirely in Rust, with ffmpeg doing the decoding and encoding. It follows the
+Windows 11 style, including Mica and your light or dark setting.
 
 - **Compress**: cut and shrink to 8, 25, 50, 100, 200 or 500 MB.
 - **Precise**: cut on the exact frame and re-encode at high quality.
@@ -53,7 +54,7 @@ Drag the ends of the timeline to trim, or click anywhere on it to seek.
 | File | What it does |
 |---|---|
 | `src/app.rs` | Window, shortcuts and layout |
-| `src/widgets.rs`, `src/theme.rs` | Custom controls, colours and fonts |
+| `src/widgets.rs`, `src/theme.rs` | Windows 11 style controls, Mica, colours and fonts |
 | `src/player.rs`, `src/sound.rs` | Preview: ffmpeg pipes frames and sound to the window and speakers |
 | `src/plan.rs` | Settings, and the maths for bitrate and resolution |
 | `src/export.rs` | ffmpeg command lines, progress, cancelling |

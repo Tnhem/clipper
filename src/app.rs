@@ -5,10 +5,10 @@ use crate::media::{self, Media};
 use crate::plan::{self, Audio, Codec, Mode, Settings};
 use crate::player::Player;
 use crate::theme;
-use crate::widgets::{self, Icon, Part, TimelineEvent};
+use crate::widgets::{self, icon, Part, TimelineEvent};
 use eframe::egui::{
-    self, Align, Color32, ComboBox, Context, Event, Key, Layout, Margin, Rect, RichText, Sense,
-    TextureHandle, TextureOptions, Ui,
+    self, Align, Align2, Color32, Context, Event, FontId, Key, Layout, Margin, Rect, RichText, Sense,
+    Stroke, TextureHandle, TextureOptions, Ui,
 };
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -55,10 +55,12 @@ pub struct App {
     settings: Settings,
     job: Option<Job>,
     notice: Option<Notice>,
+    /// Mica is showing through, so the window shouldn't paint a background.
+    mica: bool,
 }
 
 impl App {
-    pub fn new(ctx: &Context, file: Option<PathBuf>) -> App {
+    pub fn new(ctx: &Context, file: Option<PathBuf>, mica: bool) -> App {
         theme::apply(ctx);
         let (sender, messages) = channel();
         let app_sender = sender.clone();
@@ -84,6 +86,7 @@ impl App {
             settings: Settings::default(),
             job: None,
             notice: None,
+            mica,
         };
         if let Some(file) = file {
             app.load(file);
@@ -343,39 +346,38 @@ impl Clip {
 
 // ---------- layout ----------
 
+const MARGIN: f32 = 16.0;
+const SIDEBAR_WIDTH: f32 = 340.0;
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.handle_messages();
         self.handle_input(frame);
 
-        let panel = egui::Frame::new().fill(theme::BACKGROUND).inner_margin(Margin::symmetric(16, 12));
-        if self.clip.is_some() {
-            egui::Panel::bottom("controls")
-                .frame(panel)
-                .show_separator_line(false)
-                .resizable(false)
-                .show(ui, |ui| {
-                    self.transport(ui);
-                    if self.job.is_some() {
-                        self.exporting(ui);
-                    } else {
-                        self.options(ui, frame);
-                    }
-                    self.notice(ui);
-                });
-        } else if self.notice.is_some() {
-            egui::Panel::bottom("notice")
-                .frame(panel)
-                .show_separator_line(false)
-                .resizable(false)
-                .show(ui, |ui| self.notice(ui));
+        if !self.mica {
+            ui.painter().rect_filled(ui.max_rect(), 0.0, theme::palette(ui).solid);
         }
+        if self.clip.is_none() {
+            let area = egui::Frame::new().inner_margin(Margin::same(MARGIN as i8));
+            egui::CentralPanel::default().frame(area).show(ui, |ui| self.welcome(ui, frame));
+            return;
+        }
+
+        let m = MARGIN as i8;
+        egui::Panel::right("settings")
+            .exact_size(SIDEBAR_WIDTH + 2.0 * MARGIN)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(Margin::same(m)))
+            .show(ui, |ui| self.sidebar(ui, frame));
+        egui::Panel::bottom("transport")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(Margin { left: m, right: 0, top: 12, bottom: m }))
+            .show(ui, |ui| self.transport(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BACKGROUND))
-            .show(ui, |ui| match self.clip {
-                Some(_) => self.video(ui),
-                None => self.welcome(ui, frame),
-            });
+            .frame(egui::Frame::new().inner_margin(Margin { left: m, right: 0, top: m, bottom: 0 }))
+            .show(ui, |ui| self.video(ui));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -385,14 +387,19 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BACKGROUND.to_normalized_gamma_f32()
+        Color32::TRANSPARENT.to_normalized_gamma_f32()
     }
 }
 
 impl App {
     fn welcome(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        let area = ui.max_rect();
-        let response = ui.interact(area, ui.id().with("open"), Sense::click());
+        let p = theme::palette(ui);
+        let mut area = ui.max_rect();
+        if self.notice.is_some() {
+            // Keep room for the message underneath.
+            area.max.y -= 120.0;
+        }
+        let response = ui.allocate_rect(area, Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open a video"));
         let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
         let (title, hint) = if self.ffmpeg == Some(false) {
@@ -402,15 +409,18 @@ impl App {
         } else {
             ("Drop a video here", "or click to choose one")
         };
-        let color = if dragging { theme::ACCENT } else { theme::TEXT };
-        let p = ui.painter();
-        let center = area.center();
-        p.text(center, egui::Align2::CENTER_BOTTOM, title, egui::FontId::proportional(18.0), color);
-        let below = center + egui::vec2(0.0, 6.0);
-        p.text(below, egui::Align2::CENTER_TOP, hint, egui::FontId::proportional(13.0), theme::MUTED);
+        let fill = if dragging || response.hovered() { p.control_hover } else { p.card };
+        let painter = ui.painter();
+        let border = Stroke::new(1.0, p.card_border);
+        painter.rect(area, theme::CARD_RADIUS, fill, border, egui::StrokeKind::Inside);
+        let at = |y: f32| area.center() + egui::vec2(0.0, y);
+        painter.text(at(-44.0), Align2::CENTER_CENTER, icon::VIDEO, theme::icons(40.0), p.text_secondary);
+        painter.text(at(10.0), Align2::CENTER_CENTER, title, theme::semibold(20.0), p.text);
+        painter.text(at(38.0), Align2::CENTER_CENTER, hint, FontId::proportional(14.0), p.text_secondary);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && self.ffmpeg != Some(false) {
             self.browse(frame);
         }
+        self.notice(ui);
     }
 
     fn video(&mut self, ui: &mut Ui) {
@@ -438,9 +448,7 @@ impl App {
         if let Some(texture) = &clip.texture {
             let size = egui::vec2(clip.media.width as f32, clip.media.height as f32);
             let scale = (area.width() / size.x).min(area.height() / size.y);
-            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            let rect = Rect::from_center_size(area.center(), size * scale);
-            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+            widgets::rounded_image(ui, texture.id(), Rect::from_center_size(area.center(), size * scale));
         }
         if response.clicked() {
             clip.player.toggle();
@@ -449,90 +457,96 @@ impl App {
 
     fn transport(&mut self, ui: &mut Ui) {
         let Some(clip) = &mut self.clip else { return };
+        let p = theme::palette(ui);
         let now = clip.player.position();
         for event in widgets::timeline(ui, clip.media.duration, now, clip.start, clip.end) {
             clip.on_timeline(event);
         }
+        ui.add_space(4.0);
 
-        ui.columns(3, |columns| {
-            columns[0].horizontal(|ui| {
-                if widgets::icon_button(ui, Icon::MarkIn, "Start here (I)").clicked() {
-                    clip.set_start(now);
-                }
-                if link(ui, &clock(clip.start, true), "Go to the start of the clip") {
-                    clip.player.seek(clip.start);
-                }
-            });
-            columns[1].with_layout(Layout::top_down(Align::Center), |ui| {
-                // Three buttons and two gaps, centred by hand.
-                let width = 3.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
-                ui.allocate_ui(egui::vec2(width, theme::CONTROL_HEIGHT), |ui| {
-                    ui.horizontal(|ui| {
-                        if widgets::icon_button(ui, Icon::PreviousFrame, "Previous frame (,)").clicked() {
-                            clip.player.step(-1);
-                        }
-                        let (icon, name) = if clip.player.is_playing() {
-                            (Icon::Pause, "Pause (Space)")
-                        } else {
-                            (Icon::Play, "Play (Space)")
-                        };
-                        if widgets::icon_button(ui, icon, name).clicked() {
-                            clip.player.toggle();
-                        }
-                        if widgets::icon_button(ui, Icon::NextFrame, "Next frame (.)").clicked() {
-                            clip.player.step(1);
-                        }
-                    });
-                });
-                ui.label(RichText::new(clock(now, true)).color(theme::MUTED).small());
-            });
-            let row = egui::vec2(columns[2].available_width(), theme::CONTROL_HEIGHT);
-            columns[2].allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::MarkOut, "End here (O)").clicked() {
-                    clip.set_last_frame(now);
-                }
-                if link(ui, &clock(clip.end, true), "Go to the end of the clip") {
-                    clip.player.seek(clip.last_frame());
-                }
-            });
+        let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::CONTROL_HEIGHT), Sense::hover());
+        let side = |layout| egui::UiBuilder::new().max_rect(row).layout(layout);
+
+        ui.scope_builder(side(Layout::left_to_right(Align::Center)), |ui| {
+            if ui.button("Set start").on_hover_text("Start the clip at this frame (I)").clicked() {
+                clip.set_start(now);
+            }
+            if link(ui, &clock(clip.start, true), "Go to the start of the clip") {
+                clip.player.seek(clip.start);
+            }
         });
+        ui.scope_builder(side(Layout::right_to_left(Align::Center)), |ui| {
+            if ui.button("Set end").on_hover_text("End the clip after this frame (O)").clicked() {
+                clip.set_last_frame(now);
+            }
+            if link(ui, &clock(clip.end, true), "Go to the end of the clip") {
+                clip.player.seek(clip.last_frame());
+            }
+        });
+
+        // Three 40-wide buttons with 4 between them, centred, then the time after them.
+        let buttons = Rect::from_center_size(row.center(), egui::vec2(128.0, row.height()));
+        let centre = egui::UiBuilder::new().max_rect(buttons).layout(Layout::left_to_right(Align::Center));
+        ui.scope_builder(centre, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if widgets::icon_button(ui, icon::PREVIOUS, "Previous frame (,)").clicked() {
+                clip.player.step(-1);
+            }
+            let (symbol, name) = if clip.player.is_playing() {
+                (icon::PAUSE, "Pause (Space)")
+            } else {
+                (icon::PLAY, "Play (Space)")
+            };
+            if widgets::icon_button(ui, symbol, name).clicked() {
+                clip.player.toggle();
+            }
+            if widgets::icon_button(ui, icon::NEXT, "Next frame (.)").clicked() {
+                clip.player.step(1);
+            }
+        });
+        let time_at = egui::pos2(buttons.right() + 8.0, row.center().y);
+        ui.painter().text(time_at, Align2::LEFT_CENTER, clock(now, true), FontId::proportional(12.0), p.text_secondary);
     }
 
-    fn options(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        let blocker = self.blocker();
-        let mut export = false;
+    fn sidebar(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        let exporting = self.job.is_some();
         let mut open = false;
+        let mut export = false;
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 18.0;
-            for (mode, name, hint) in [
-                (Mode::Compress, "Compress", "Cut and shrink to a file size"),
-                (Mode::Precise, "Precise", "Cut on the exact frame, at high quality"),
-                (Mode::Lossless, "Lossless", "Cut instantly without re-encoding, starting at the nearest keyframe before your start point"),
-            ] {
-                if widgets::tab(ui, self.settings.mode == mode, name).on_hover_text(hint).clicked() {
-                    self.settings.mode = mode;
+        // Bottom first, so it keeps its place and the settings scroll above it.
+        egui::Panel::bottom("export")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(Margin { top: 12, ..Margin::ZERO }))
+            .show(ui, |ui| {
+                self.notice(ui);
+                if exporting {
+                    self.progress(ui);
+                } else {
+                    export = self.export_button(ui);
                 }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let button = widgets::primary_button(ui, blocker.is_none() && self.loading.is_none(), "Export");
-                export = button.clicked();
-                if let Some(reason) = &blocker {
-                    button.on_disabled_hover_text(reason);
-                }
-                open = ui.button("Open…").on_hover_text("Open another video (Ctrl+O)").clicked();
             });
-        });
 
-        ui.horizontal(|ui| {
-            self.choices(ui);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (text, color) = match blocker {
-                    Some(reason) => (reason, theme::WARNING),
-                    None => (self.summary(), theme::MUTED),
-                };
-                ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            if let Some(clip) = &self.clip {
+                let p = theme::palette(ui);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let button = egui::Button::new("Open file");
+                        open = ui.add_enabled(!exporting, button).on_hover_text("Open another video (Ctrl+O)").clicked();
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let name = RichText::new(clip.media.file_name()).font(theme::semibold(20.0));
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                    });
+                });
+                let m = &clip.media;
+                let about = format!("{} × {}  ·  {:.0} fps  ·  {}", m.width, m.height, m.fps_or_default(), clock(m.duration, false));
+                ui.label(RichText::new(about).color(p.text_secondary).small());
+                ui.add_space(8.0);
+            }
+            ui.add_enabled_ui(!exporting, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.settings_list(ui));
             });
         });
 
@@ -543,52 +557,70 @@ impl App {
         }
     }
 
-    /// The dropdowns, limited to what the current mode uses.
-    fn choices(&mut self, ui: &mut Ui) {
+    /// The settings, limited to what the current mode uses.
+    fn settings_list(&mut self, ui: &mut Ui) {
         let support = self.support;
         let Some(clip) = &mut self.clip else { return };
         let (media, s) = (&clip.media, &mut self.settings);
+        let modes = [(Mode::Compress, "Compress"), (Mode::Precise, "Precise"), (Mode::Lossless, "Lossless")];
+        widgets::segmented(ui, &mut s.mode, &modes);
+        let about = match s.mode {
+            Mode::Compress => "Cuts the clip and shrinks it to fit a file size.",
+            Mode::Precise => "Cuts on the exact frame and keeps the quality high.",
+            Mode::Lossless => "Cuts instantly with no quality loss. The clip may start slightly early.",
+        };
+        ui.label(RichText::new(about).color(theme::palette(ui).text_secondary).small());
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
 
         if s.mode == Mode::Compress {
-            combo(ui, "size", &format!("{} MB", s.target_mb), |ui| {
-                for mb in plan::TARGET_SIZES {
-                    ui.selectable_value(&mut s.target_mb, mb, format!("{mb} MB"));
-                }
+            widgets::row(ui, icon::SIZE, "File size", |ui| {
+                widgets::dropdown(ui, "size", &format!("{} MB", s.target_mb), |ui| {
+                    for mb in plan::TARGET_SIZES {
+                        ui.selectable_value(&mut s.target_mb, mb, format!("{mb} MB"));
+                    }
+                });
             });
             let auto = plan::compression(media, &Settings { resolution: None, ..s.clone() }, clip.end - clip.start)
                 .map_or("Auto".to_string(), |c| format!("Auto ({}p)", c.width.min(c.height)));
             let current = s.resolution.map_or(auto.clone(), |r| format!("{r}p"));
-            combo(ui, "resolution", &current, |ui| {
-                ui.selectable_value(&mut s.resolution, None, auto);
-                for r in plan::RESOLUTIONS.into_iter().filter(|&r| r < media.short_side()) {
-                    ui.selectable_value(&mut s.resolution, Some(r), format!("{r}p"));
-                }
+            widgets::row(ui, icon::RESOLUTION, "Resolution", |ui| {
+                widgets::dropdown(ui, "resolution", &current, |ui| {
+                    ui.selectable_value(&mut s.resolution, None, auto);
+                    for r in plan::RESOLUTIONS.into_iter().filter(|&r| r < media.short_side()) {
+                        ui.selectable_value(&mut s.resolution, Some(r), format!("{r}p"));
+                    }
+                });
             });
         }
         if s.mode != Mode::Lossless {
             let source = format!("{:.0} fps", media.fps_or_default());
             let current = s.fps.map_or(source.clone(), |f| format!("{f} fps"));
-            combo(ui, "fps", &current, |ui| {
-                ui.selectable_value(&mut s.fps, None, source);
-                let lower = |f: &u32| f64::from(*f) < media.fps_or_default() - 0.1;
-                for f in plan::FRAME_RATES.into_iter().rev().filter(lower) {
-                    ui.selectable_value(&mut s.fps, Some(f), format!("{f} fps"));
-                }
+            widgets::row(ui, icon::FRAME_RATE, "Frame rate", |ui| {
+                widgets::dropdown(ui, "fps", &current, |ui| {
+                    ui.selectable_value(&mut s.fps, None, source);
+                    let lower = |f: &u32| f64::from(*f) < media.fps_or_default() - 0.1;
+                    for f in plan::FRAME_RATES.into_iter().rev().filter(lower) {
+                        ui.selectable_value(&mut s.fps, Some(f), format!("{f} fps"));
+                    }
+                });
             });
-            combo(ui, "codec", s.codec.label(), |ui| {
-                for codec in Codec::ALL {
-                    let usable = support[codec as usize] != Some(Support::No);
-                    let hint = match codec {
-                        Codec::H264 => "Plays everywhere",
-                        Codec::H265 => "Better quality at the same size",
-                        Codec::Av1 => "Best quality at the same size, but older devices can't play it",
-                    };
-                    ui.add_enabled_ui(usable, |ui| {
-                        ui.selectable_value(&mut s.codec, codec, codec.label())
-                            .on_hover_text(hint)
-                            .on_disabled_hover_text("Your graphics card can't encode this");
-                    });
-                }
+            widgets::row(ui, icon::CODEC, "Codec", |ui| {
+                widgets::dropdown(ui, "codec", s.codec.label(), |ui| {
+                    for codec in Codec::ALL {
+                        let usable = support[codec as usize] != Some(Support::No);
+                        let hint = match codec {
+                            Codec::H264 => "Plays everywhere",
+                            Codec::H265 => "Better quality at the same size",
+                            Codec::Av1 => "Best quality at the same size, but older devices can't play it",
+                        };
+                        ui.add_enabled_ui(usable, |ui| {
+                            ui.selectable_value(&mut s.codec, codec, codec.label())
+                                .on_hover_text(hint)
+                                .on_disabled_hover_text("Your graphics card can't encode this");
+                        });
+                    }
+                });
             });
         }
 
@@ -597,35 +629,51 @@ impl App {
         }
         let several = media.audio.len() > 1;
         let track_name = |i: usize| match &media.audio[i].title {
-            _ if !several => "Audio".to_string(),
+            _ if !several => "On".to_string(),
             Some(title) => format!("Track {}: {title}", i + 1),
             None => format!("Track {}", i + 1),
         };
         let name = |audio: Audio| match audio {
-            Audio::Off => "No audio".to_string(),
+            Audio::Off => "Off".to_string(),
             Audio::Track(i) => track_name(i),
             Audio::Mix => "Mix all tracks".into(),
             Audio::All => "Keep all tracks".into(),
         };
-        combo(ui, "audio", &name(s.audio), |ui| {
-            let mut choices: Vec<Audio> = (0..media.audio.len()).map(Audio::Track).collect();
-            if several {
-                choices.extend([Audio::Mix, Audio::All]);
-            }
-            choices.push(Audio::Off);
-            for audio in choices {
-                ui.selectable_value(&mut s.audio, audio, name(audio));
-            }
+        widgets::row(ui, icon::AUDIO, "Audio", |ui| {
+            widgets::dropdown(ui, "audio", &name(s.audio), |ui| {
+                let mut choices: Vec<Audio> = (0..media.audio.len()).map(Audio::Track).collect();
+                if several {
+                    choices.extend([Audio::Mix, Audio::All]);
+                }
+                choices.push(Audio::Off);
+                for audio in choices {
+                    ui.selectable_value(&mut s.audio, audio, name(audio));
+                }
+            });
         });
         clip.player.audio = s.audio;
         if s.audio != Audio::Off {
-            let gain = egui::DragValue::new(&mut s.gain_db)
-                .range(-30.0..=20.0)
-                .speed(0.1)
-                .max_decimals(1)
-                .suffix(" dB");
-            ui.add(gain).on_hover_text("Volume change. Drag, or click to type.");
+            widgets::row(ui, icon::VOLUME, "Volume", |ui| {
+                let gain = egui::DragValue::new(&mut s.gain_db)
+                    .range(-30.0..=20.0)
+                    .speed(0.1)
+                    .max_decimals(1)
+                    .suffix(" dB");
+                widgets::number(ui, gain).on_hover_text("Drag to change, or click to type.");
+            });
         }
+    }
+
+    /// What will come out, and the button. True when clicked.
+    fn export_button(&mut self, ui: &mut Ui) -> bool {
+        let p = theme::palette(ui);
+        let blocker = self.blocker();
+        let (text, color) = match &blocker {
+            Some(reason) => (reason.clone(), p.text),
+            None => (self.summary(), p.text_secondary),
+        };
+        ui.label(RichText::new(text).color(color).small());
+        widgets::primary_button(ui, blocker.is_none() && self.loading.is_none(), "Export").clicked()
     }
 
     fn summary(&self) -> String {
@@ -634,7 +682,7 @@ impl App {
         match self.settings.mode {
             Mode::Compress => match plan::compression(&clip.media, &self.settings, clip.end - clip.start) {
                 Ok(c) => format!(
-                    "{length}  ·  {}×{}  ·  {}  ·  {}",
+                    "{length}  ·  {} × {}  ·  {}  ·  {}",
                     c.width,
                     c.height,
                     bitrate(c.video_bps),
@@ -642,66 +690,76 @@ impl App {
                 ),
                 Err(_) => length,
             },
-            _ => format!("{length}  ·  {}×{}", clip.media.width, clip.media.height),
+            _ => format!("{length}  ·  {} × {}", clip.media.width, clip.media.height),
         }
     }
 
-    fn exporting(&mut self, ui: &mut Ui) {
+    fn progress(&mut self, ui: &mut Ui) {
         let Some(job) = &self.job else { return };
         let progress = job.progress();
-        widgets::progress_bar(ui, progress.fraction as f32);
+        let percent = progress.fraction * 100.0;
+        let title = match progress.retry {
+            0 => format!("Exporting, {percent:.0}%"),
+            _ => format!("Too big, trying again, {percent:.0}%"),
+        };
         ui.horizontal(|ui| {
-            let mut text = match progress.retry {
-                0 => format!("Exporting  {:.0}%", progress.fraction * 100.0),
-                _ => format!("Came out too big, trying again  {:.0}%", progress.fraction * 100.0),
-            };
+            ui.label(title);
             if let Some(left) = progress.seconds_left {
-                text += &format!("  ·  {} left  ·  {:.1}×", clock(left.ceil(), false), progress.speed);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let text = format!("{} left", clock(left.ceil(), false));
+                    ui.label(RichText::new(text).color(theme::palette(ui).text_secondary).small());
+                });
             }
-            ui.label(text);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
-                    job.cancel();
-                }
-            });
         });
+        widgets::progress_bar(ui, progress.fraction as f32);
+        ui.add_space(4.0);
+        if widgets::wide_button(ui, "Cancel").clicked() {
+            job.cancel();
+        }
     }
 
+    /// A message card, like the info bars in Windows.
     fn notice(&mut self, ui: &mut Ui) {
         let Some(notice) = &self.notice else { return };
+        let p = theme::palette(ui);
         let mut close = false;
-        ui.horizontal(|ui| {
-            let (text, color, path) = match notice {
-                Notice::Saved { path, text } => (text.as_str(), theme::TEXT, Some(path)),
-                Notice::Warning { path, text } => (text.as_str(), theme::WARNING, Some(path)),
-                Notice::Error { title, .. } => (*title, theme::WARNING, None),
+        widgets::card(ui, |ui| {
+            let (symbol, title, detail, path) = match notice {
+                Notice::Saved { path, text } => (icon::CHECK, text.as_str(), None, Some(path)),
+                Notice::Warning { path, text } => (icon::WARNING, text.as_str(), None, Some(path)),
+                Notice::Error { title, text } => (icon::WARNING, *title, Some(text), None),
             };
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                close = widgets::icon_button(ui, Icon::Close, "Dismiss").clicked();
-                if let Some(path) = path {
-                    if ui.button("Show in folder").clicked() {
-                        show_in_folder(path);
-                    }
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                close = widgets::icon_button(ui, icon::CLOSE, "Dismiss").clicked();
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                    ui.add_space(2.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(7.0);
+                        ui.label(RichText::new(symbol).font(theme::icons(16.0)));
+                    });
+                    ui.vertical(|ui| {
+                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(title).wrap());
+                    });
                 });
             });
+            if let Some(detail) = detail {
+                egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                    let label = egui::Label::new(RichText::new(detail).color(p.text_secondary).small());
+                    ui.add(label.selectable(true).wrap());
+                });
+            }
+            if let Some(path) = path {
+                if ui.button("Show in folder").clicked() {
+                    show_in_folder(path);
+                }
+            }
         });
-        if let Notice::Error { text, .. } = notice {
-            egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
-                let label = egui::Label::new(RichText::new(text).color(theme::MUTED).small());
-                ui.add(label.selectable(true).wrap());
-            });
-        }
+        ui.add_space(4.0);
         if close {
             self.notice = None;
         }
     }
-}
-
-fn combo(ui: &mut Ui, id: &str, current: &str, contents: impl FnOnce(&mut Ui)) {
-    ComboBox::from_id_salt(id).width(0.0).selected_text(current).show_ui(ui, contents);
 }
 
 /// Text that can be clicked.

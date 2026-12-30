@@ -1,100 +1,160 @@
-//! The few custom-drawn controls.
+//! Controls in the style of Windows 11.
 
-use crate::theme;
+use crate::theme::{self, CARD_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, Sense, Shape,
-    Stroke, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, Align, Align2, Color32, ComboBox, CursorIcon, FontId, Layout, Margin, Rect,
+    Response, RichText, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Icon {
-    Play,
-    Pause,
-    PreviousFrame,
-    NextFrame,
-    MarkIn,
-    MarkOut,
-    Close,
+/// Symbols from Windows' own icon font.
+pub mod icon {
+    pub const PLAY: &str = "\u{E768}";
+    pub const PAUSE: &str = "\u{E769}";
+    pub const PREVIOUS: &str = "\u{E892}";
+    pub const NEXT: &str = "\u{E893}";
+    pub const CHEVRON_DOWN: &str = "\u{E70D}";
+    pub const CLOSE: &str = "\u{E711}";
+    pub const CHECK: &str = "\u{E73E}";
+    pub const WARNING: &str = "\u{E7BA}";
+    pub const VIDEO: &str = "\u{E714}";
+    pub const SIZE: &str = "\u{E74E}";
+    pub const RESOLUTION: &str = "\u{E740}";
+    pub const FRAME_RATE: &str = "\u{EC4A}";
+    pub const CODEC: &str = "\u{E950}";
+    pub const AUDIO: &str = "\u{E8D6}";
+    pub const VOLUME: &str = "\u{E767}";
 }
 
-pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(32.0, theme::CONTROL_HEIGHT), Sense::click());
+/// Width of the control on the right of a settings row.
+const ROW_CONTROL_WIDTH: f32 = 136.0;
+
+/// A borderless square button that only shows its background when pointed at.
+pub fn icon_button(ui: &mut Ui, icon: &str, name: &str) -> Response {
+    let p = theme::palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(40.0, CONTROL_HEIGHT), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-    if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, theme::RADIUS, theme::SURFACE_HOVER);
+    if response.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, p.control_pressed);
+    } else if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, p.control_hover);
     }
-    draw_icon(ui, icon, rect.center());
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, theme::icons(16.0), p.text);
     response.on_hover_text(name)
 }
 
-fn draw_icon(ui: &Ui, icon: Icon, c: Pos2) {
-    let p = ui.painter();
-    let at = |x: f32, y: f32| pos2(c.x + x, c.y + y);
-    let stroke = Stroke::new(1.5, theme::TEXT);
-    let line = |points: &[(f32, f32)]| {
-        p.add(Shape::line(points.iter().map(|&(x, y)| at(x, y)).collect(), stroke));
-    };
-    match icon {
-        Icon::Play => {
-            let points = vec![at(-4.0, -6.0), at(6.0, 0.0), at(-4.0, 6.0)];
-            p.add(Shape::convex_polygon(points, theme::TEXT, Stroke::NONE));
-        }
-        Icon::Pause => {
-            for x in [-3.5, 3.5] {
-                p.rect_filled(Rect::from_center_size(at(x, 0.0), vec2(3.0, 12.0)), 0.0, theme::TEXT);
-            }
-        }
-        Icon::PreviousFrame => {
-            line(&[(3.0, -5.0), (-2.0, 0.0), (3.0, 5.0)]);
-            line(&[(-5.0, -5.0), (-5.0, 5.0)]);
-        }
-        Icon::NextFrame => {
-            line(&[(-3.0, -5.0), (2.0, 0.0), (-3.0, 5.0)]);
-            line(&[(5.0, -5.0), (5.0, 5.0)]);
-        }
-        Icon::MarkIn => line(&[(3.0, -6.0), (-2.0, -6.0), (-2.0, 6.0), (3.0, 6.0)]),
-        Icon::MarkOut => line(&[(-3.0, -6.0), (2.0, -6.0), (2.0, 6.0), (-3.0, 6.0)]),
-        Icon::Close => {
-            line(&[(-4.0, -4.0), (4.0, 4.0)]);
-            line(&[(4.0, -4.0), (-4.0, 4.0)]);
-        }
-    }
-}
-
-/// A word that lights up, with a thin line under the chosen one.
-pub fn tab(ui: &mut Ui, selected: bool, text: &str) -> Response {
-    let font = FontId::proportional(13.0);
-    let width = ui.painter().layout_no_wrap(text.into(), font.clone(), theme::TEXT).size().x;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, theme::CONTROL_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, text));
-    let bright = selected || response.hovered() || response.has_focus();
-    let color = if bright { theme::TEXT } else { theme::MUTED };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, color);
-    if selected {
-        let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.right_bottom());
-        ui.painter().rect_filled(line, 0.0, theme::ACCENT);
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
+/// A full-width button without emphasis.
+pub fn wide_button(ui: &mut Ui, text: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, text));
+    let look = *ui.style().interact(&response);
+    ui.painter().rect(rect, CONTROL_RADIUS, look.weak_bg_fill, look.bg_stroke, StrokeKind::Inside);
+    let font = FontId::proportional(14.0);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, look.fg_stroke.color);
+    response
 }
 
 /// The one filled button on screen.
 pub fn primary_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
-    let (fill, color) = if enabled {
-        (theme::ACCENT, Color32::WHITE)
+    let p = theme::palette(ui);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), sense);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
+    let (fill, color) = if !enabled {
+        (p.control, p.text_disabled)
+    } else if response.hovered() || response.has_focus() {
+        (p.strong_hover, p.on_strong)
     } else {
-        (theme::SURFACE, theme::MUTED)
+        (p.strong, p.on_strong)
     };
-    let button = egui::Button::new(egui::RichText::new(text).color(color))
-        .fill(fill)
-        .min_size(vec2(96.0, theme::CONTROL_HEIGHT));
-    ui.add_enabled(enabled, button)
+    ui.painter().rect_filled(rect, CONTROL_RADIUS, fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(14.0), color);
+    response
+}
+
+/// Equal-width choices in one box, with a short line under the chosen one.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, choices: &[(T, &str)]) {
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), CONTROL_HEIGHT), Sense::hover());
+    ui.painter().rect(rect, CONTROL_RADIUS, p.control_pressed, Stroke::new(1.0, p.control_border), StrokeKind::Inside);
+    let width = rect.width() / choices.len() as f32;
+    for (i, (choice, name)) in choices.iter().enumerate() {
+        let left = rect.left() + width * i as f32;
+        let item = Rect::from_min_size(pos2(left, rect.top()), vec2(width, rect.height()));
+        let response = ui.interact(item, ui.id().with(name), Sense::click());
+        let selected = *value == *choice;
+        response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, *name));
+        if selected {
+            ui.painter().rect(item, CONTROL_RADIUS, p.control_hover, Stroke::new(1.0, p.control_border), StrokeKind::Inside);
+            let line = Rect::from_center_size(pos2(item.center().x, item.bottom() - 2.5), vec2(16.0, 3.0));
+            ui.painter().rect_filled(line, 1.5, p.strong);
+        } else if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(item.shrink(3.0), CONTROL_RADIUS, p.control);
+        }
+        let color = if selected { p.text } else { p.text_secondary };
+        ui.painter().text(item.center(), Align2::CENTER_CENTER, name, FontId::proportional(14.0), color);
+        if response.clicked() {
+            *value = *choice;
+        }
+    }
+}
+
+pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = theme::palette(ui);
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.card_border))
+        .corner_radius(CONTROL_RADIUS)
+        .inner_margin(Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui)
+        })
+        .inner
+}
+
+/// One line of settings, as in Windows Settings: icon, name, and a control on the right.
+pub fn row(ui: &mut Ui, icon: &str, name: &str, control: impl FnOnce(&mut Ui)) {
+    let p = theme::palette(ui);
+    card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.label(RichText::new(icon).font(theme::icons(16.0)).color(p.text));
+            ui.label(name);
+            ui.with_layout(Layout::right_to_left(Align::Center), control);
+        });
+    });
+}
+
+pub fn dropdown(ui: &mut Ui, id: &str, current: &str, contents: impl FnOnce(&mut Ui)) {
+    ComboBox::from_id_salt(id)
+        .width(ROW_CONTROL_WIDTH)
+        .truncate()
+        .selected_text(current)
+        .icon(|ui, rect, _, _| {
+            let color = theme::palette(ui).text_secondary;
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::CHEVRON_DOWN, theme::icons(10.0), color);
+        })
+        .show_ui(ui, |ui| {
+            // Menu items are plain until pointed at, unlike buttons.
+            let w = &mut ui.visuals_mut().widgets;
+            for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                state.bg_stroke = Stroke::NONE;
+            }
+            ui.spacing_mut().item_spacing.y = 2.0;
+            contents(ui);
+        });
+}
+
+pub fn number(ui: &mut Ui, value: egui::DragValue) -> Response {
+    ui.add_sized(vec2(ROW_CONTROL_WIDTH, CONTROL_HEIGHT - 2.0), value)
 }
 
 pub fn progress_bar(ui: &mut Ui, fraction: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::SURFACE);
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+    ui.painter().rect_filled(rect, 1.5, p.track);
     let done = Rect::from_min_size(rect.min, vec2(rect.width() * fraction, rect.height()));
-    ui.painter().rect_filled(done, 0.0, theme::ACCENT);
+    ui.painter().rect_filled(done, 1.5, p.strong);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,38 +171,47 @@ pub enum TimelineEvent {
     Release,
 }
 
-/// The clip as a flat bar: drag the ends to trim, click or drag elsewhere to seek.
+/// Room for a handle at each end of the timeline.
+pub const TIMELINE_INSET: f32 = 12.0;
+
+/// The trim bar: drag the grips to trim, click or drag elsewhere to seek.
 pub fn timeline(ui: &mut Ui, duration: f64, now: f64, start: f64, end: f64) -> Vec<TimelineEvent> {
-    const HANDLE: f32 = 4.0;
-    const GRAB: f32 = 14.0;
-    let (area, track) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click_and_drag());
+    let palette = theme::palette(ui);
+    let (area, track) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click_and_drag());
     track.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, "Timeline"));
-    // Room for the handles at both ends.
-    let bar = area.shrink2(vec2(HANDLE, 4.0));
+    let bar = area.shrink2(vec2(TIMELINE_INSET, 4.0));
     let x = |t: f64| bar.left() + bar.width() * (t / duration).clamp(0.0, 1.0) as f32;
     let time = |x: f32| f64::from(((x - bar.left()) / bar.width()).clamp(0.0, 1.0)) * duration;
 
-    // The grab zones sit outside the selection, so even a tiny one keeps both reachable.
-    let start_zone = Rect::from_min_max(pos2(x(start) - GRAB, area.top()), pos2(x(start) + 2.0, area.bottom()));
-    let end_zone = Rect::from_min_max(pos2(x(end) - 2.0, area.top()), pos2(x(end) + GRAB, area.bottom()));
-    let handle = |ui: &mut Ui, zone: Rect, name: &str| {
-        let r = ui.interact(zone, ui.id().with(name), Sense::drag());
+    // The grips sit outside the selection, so even a tiny one keeps both reachable.
+    let start_grip = Rect::from_min_max(pos2(x(start) - TIMELINE_INSET, bar.top()), pos2(x(start), bar.bottom()));
+    let end_grip = Rect::from_min_max(pos2(x(end), bar.top()), pos2(x(end) + TIMELINE_INSET, bar.bottom()));
+    let handle = |ui: &mut Ui, grip: Rect, name: &str| {
+        let r = ui.interact(grip.expand2(vec2(2.0, 4.0)), ui.id().with(name), Sense::drag());
         r.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, name));
         r.on_hover_cursor(CursorIcon::ResizeHorizontal)
     };
-    let start_handle = handle(ui, start_zone, "Start");
-    let end_handle = handle(ui, end_zone, "End");
+    let start_handle = handle(ui, start_grip, "Start");
+    let end_handle = handle(ui, end_grip, "End");
 
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, theme::SURFACE);
+    p.rect_filled(area.shrink2(vec2(0.0, 4.0)), CARD_RADIUS - 2, palette.track);
     let selection = Rect::from_min_max(pos2(x(start), bar.top()), pos2(x(end), bar.bottom()));
-    p.rect_filled(selection, 0.0, theme::ACCENT_DARK);
-    for (left, right) in [(x(start) - HANDLE, x(start)), (x(end), x(end) + HANDLE)] {
-        let r = Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom()));
-        p.rect_filled(r, 0.0, theme::ACCENT);
+    p.rect_filled(selection, 0.0, palette.track_selected);
+    let r = CARD_RADIUS - 2;
+    for (grip, response, corners) in [
+        (start_grip, &start_handle, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }),
+        (end_grip, &end_handle, egui::CornerRadius { nw: 0, sw: 0, ne: r, se: r }),
+    ] {
+        let active = response.hovered() || response.dragged();
+        p.rect_filled(grip, corners, if active { palette.strong_hover } else { palette.strong });
+        let notch = Rect::from_center_size(grip.center(), vec2(2.0, 14.0));
+        p.rect_filled(notch, 1.0, palette.on_strong);
     }
-    let head = Rect::from_center_size(pos2(x(now), area.center().y), vec2(2.0, area.height()));
-    p.rect_filled(head, 0.0, theme::TEXT);
+    let head = Rect::from_center_size(pos2(x(now), area.center().y), vec2(3.0, area.height()));
+    // A dark edge keeps it visible on top of the white grips and selection.
+    p.rect_filled(head.expand(1.0), 2.5, palette.on_strong);
+    p.rect_filled(head, 1.5, palette.strong);
 
     let mut events = Vec::new();
     for (response, part) in [(track, Part::Playhead), (start_handle, Part::Start), (end_handle, Part::End)] {
@@ -158,4 +227,11 @@ pub fn timeline(ui: &mut Ui, duration: f64, now: f64, start: f64, end: f64) -> V
         }
     }
     events
+}
+
+/// A picture with rounded corners.
+pub fn rounded_image(ui: &Ui, texture: egui::TextureId, rect: Rect) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let shape = egui::epaint::RectShape::filled(rect, CARD_RADIUS, Color32::WHITE).with_texture(texture, uv);
+    ui.painter().add(shape);
 }
