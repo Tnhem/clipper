@@ -1,0 +1,34 @@
+[package]
+name = "clipper"
+version = "0.5.0"
+description = "Video cutter and compressor"
+edition = "2021"
+rust-version = "1.93"
+publish = false
+
+[dependencies]
+cpal = "0.18.2"
+eframe = { version = "0.35.0", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+rfd = "0.18.0"
+serde_json = "1.0.157"
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[dev-dependencies]
+egui_kittest = { version = "0.35.0", features = ["eframe"] }
+
+# Keep the preview smooth in debug builds too.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
