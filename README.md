@@ -8,22 +8,29 @@ Windows 11 style, including Mica and your light or dark setting.
 - **Precise**: cut on the exact frame and re-encode at high quality.
 - **Lossless**: cut instantly without re-encoding, starting at a keyframe.
 
-## Setup
+## Install
 
-Clipper needs FFmpeg on your PATH:
+Download `Clipper-<version>-setup.exe` from the [latest release](../../releases/latest) and
+run it. It installs for your user only, so it doesn't need administrator rights, and it can
+install FFmpeg for you if you don't have it.
 
-```powershell
-winget install Gyan.FFmpeg
-```
+The installer isn't signed, so Windows may show "Windows protected your PC". Choose
+**More info**, then **Run anyway**. You can uninstall Clipper from Settings > Apps.
 
-To build it you also need [Rust](https://rustup.rs) 1.93 or newer and the Visual Studio
-Build Tools with "Desktop development with C++".
+## Build it yourself
+
+You need [Rust](https://rustup.rs) 1.93 or newer, the Visual Studio Build Tools with
+"Desktop development with C++", and FFmpeg on your PATH (`winget install Gyan.FFmpeg`).
 
 ```powershell
 cargo run --release
 ```
 
-The finished program is `target/release/clipper.exe`. It's a single file you can put anywhere.
+To build the installer, also install NSIS (`winget install NSIS.NSIS`), then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build.ps1
+```
 
 ## Shortcuts
 
@@ -60,5 +67,6 @@ Drag the ends of the timeline to trim, or click anywhere on it to seek.
 | `src/export.rs` | ffmpeg command lines, progress, cancelling |
 | `src/media.rs` | Reading video properties with ffprobe |
 | `src/process.rs` | Starting ffmpeg and stopping it reliably |
+| `installer/` | The Windows installer |
 
 `cargo test` runs real exports, so it needs FFmpeg and an NVIDIA card with AV1 support.
