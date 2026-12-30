@@ -11,6 +11,16 @@ $makensis = @(
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $makensis) { throw 'NSIS not found. Install it with: winget install NSIS.NSIS' }
 
+# Rust stores source paths in the program for error messages. Shorten them so they don't
+# reveal the Windows user name. This replaces the flags in .cargo\config.toml, so repeat those.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$env:CARGO_ENCODED_RUSTFLAGS = @(
+    '-Ctarget-feature=+crt-static'
+    "--remap-path-prefix=$env:USERPROFILE=~"
+    "--remap-path-prefix=$cargoHome=cargo"
+    "--remap-path-prefix=$root=clipper"
+) -join [char]0x1f
+
 cargo build --release --locked --manifest-path "$root\Cargo.toml"
 if ($LASTEXITCODE) { throw 'The build failed.' }
 
